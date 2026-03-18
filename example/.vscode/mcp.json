@@ -1,0 +1,28 @@
+{
+  // MCP server configuration for the clangd-mcp-server.
+  // VS Code will start this server automatically when you open Agent mode in Copilot Chat.
+  // See: https://code.visualstudio.com/docs/copilot/chat/mcp-servers
+  "servers": {
+    "clangd": {
+      "type": "stdio",
+      "command": "${workspaceFolder}/../target/release/clangd-mcp-server",
+      "env": {
+        // Point at the C/C++ project you want to analyse.
+        // Change this to the root of your project that has compile_commands.json.
+        "PROJECT_ROOT": "${workspaceFolder}",
+
+        // Optional: explicit path to clangd binary.
+        // "CLANGD_PATH": "/usr/bin/clangd-18",
+
+        // Optional: extra clangd flags (shell-quoted string).
+        // "CLANGD_ARGS": "--background-index=true --clang-tidy=true",
+
+        // Optional: clangd log verbosity sent to VS Code Output panel.
+        // "CLANGD_LOG_LEVEL": "error",
+
+        // Server's own tracing level (goes to stderr → VS Code Output panel).
+        "LOG_LEVEL": "info"
+      }
+    }
+  }
+}

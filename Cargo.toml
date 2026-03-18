@@ -1,0 +1,38 @@
+[package]
+name = "clangd-mcp-server"
+version = "0.1.0"
+edition = "2021"
+description = "MCP server for clangd — C++ code intelligence for AI agents"
+license = "MPL-2.0"
+
+[[bin]]
+name = "clangd-mcp-server"
+path = "src/main.rs"
+
+[dependencies]
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# JSON serialization / deserialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# JSON Schema generation — must match the version used by rmcp (1.x)
+schemars = "1"
+
+# Official Rust MCP SDK
+rmcp = { version = "0.16", features = ["server", "macros", "transport-io"] }
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Async utilities
+async-trait = "0.1"
+
+# Error handling
+anyhow = "1"
+thiserror = "1"
+
+# URI helpers
+url = "2"

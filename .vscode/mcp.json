@@ -1,0 +1,12 @@
+{
+  "servers": {
+    "clangd": {
+      "type": "stdio",
+      "command": "${workspaceFolder}/target/release/clangd-mcp-server",
+      "env": {
+        "PROJECT_ROOT": "${workspaceFolder}",
+        "LOG_LEVEL": "info"
+      }
+    }
+  }
+}
