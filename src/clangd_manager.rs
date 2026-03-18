@@ -17,6 +17,15 @@ use crate::config::ClangdConfig;
 use crate::lsp_client::LspClient;
 
 // ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/// Convert a `std::path::Path` to a proper `file://` URI (delegates to file_tracker).
+fn path_to_uri(path: &std::path::Path) -> String {
+    crate::file_tracker::path_to_uri(&path.to_string_lossy())
+}
+
+// ---------------------------------------------------------------------------
 // Inner state (shared via Arc<Mutex<…>>)
 // ---------------------------------------------------------------------------
 
@@ -106,25 +115,56 @@ impl ClangdManager {
     async fn do_start(guard: &mut Inner) -> Result<()> {
         info!("Spawning clangd: {} {}", guard.config.clangd_path, guard.config.clangd_args.join(" "));
 
+        // On Windows, prepend the directory that contains clangd.exe to PATH so
+        // that clangd can locate its own DLLs (e.g. libclang.dll) even when the
+        // MCP host launched us with a stripped environment.
+        let child_path_env = {
+            let current_path = std::env::var("PATH").unwrap_or_default();
+            let clangd_dir = std::path::Path::new(&guard.config.clangd_path)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if !clangd_dir.is_empty() && !current_path.contains(&clangd_dir) {
+                #[cfg(target_os = "windows")]
+                let sep = ";";
+                #[cfg(not(target_os = "windows"))]
+                let sep = ":";
+                format!("{}{}{}", clangd_dir, sep, current_path)
+            } else {
+                current_path
+            }
+        };
+
         let mut child = Command::new(&guard.config.clangd_path)
             .args(&guard.config.clangd_args)
             .current_dir(&guard.config.project_root)
+            .env("PATH", &child_path_env)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
-            .map_err(|e| anyhow!("Failed to spawn clangd: {}", e))?;
+            .map_err(|e| anyhow!(
+                "Failed to spawn clangd '{}': {} — is clangd installed and on PATH? \
+                 Set the CLANGD_PATH environment variable to its full path.",
+                guard.config.clangd_path, e
+            ))?;
 
         let stdin = child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;
         let stderr = child.stderr.take().ok_or_else(|| anyhow!("no stderr"))?;
 
-        // Log stderr from clangd
+        // Log stderr from clangd — use warn so startup errors are always visible
         tokio::spawn(async move {
             use tokio::io::{AsyncBufReadExt, BufReader};
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                tracing::debug!("clangd stderr: {}", line);
+                // clangd writes its own log lines to stderr; surface errors/warnings
+                // at warn level so they appear without needing debug logging enabled.
+                if line.contains("error") || line.contains("Error") || line.contains("fatal") {
+                    tracing::warn!("clangd: {}", line);
+                } else {
+                    tracing::debug!("clangd: {}", line);
+                }
             }
         });
 
@@ -154,7 +194,7 @@ impl ClangdManager {
     async fn initialize_lsp(client: &LspClient, config: &ClangdConfig) -> Result<()> {
         info!("Initializing LSP connection");
 
-        let root_uri = format!("file://{}", config.project_root.display());
+        let root_uri = path_to_uri(&config.project_root);
 
         let params = json!({
             "processId": std::process::id(),

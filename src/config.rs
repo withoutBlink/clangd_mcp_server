@@ -9,6 +9,58 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tracing::{debug, info, warn};
 
+/// On Windows, forward-slashes are accepted by `CreateProcess` but the user
+/// may also supply native backslash paths.  Normalise both directions so that
+/// whatever the user puts in the `CLANGD_PATH` env variable works:
+///   - strip surrounding whitespace and accidental surrounding quotes
+///   - on Windows, convert forward-slashes → backslashes (optional but tidy)
+///   - on non-Windows, leave the path untouched
+fn normalise_clangd_path(raw: &str) -> String {
+    // Strip surrounding whitespace and accidental quote wrapping
+    let trimmed = raw.trim().trim_matches('"').trim_matches('\'');
+    #[cfg(target_os = "windows")]
+    {
+        // Accept both slash styles; normalise to backslash for Windows APIs
+        trimmed.replace('/', "\\")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        trimmed.to_string()
+    }
+}
+
+/// Returns the platform-appropriate clangd binary name.
+#[cfg(target_os = "windows")]
+fn default_clangd_name() -> String { "clangd.exe".into() }
+#[cfg(not(target_os = "windows"))]
+fn default_clangd_name() -> String { "clangd".into() }
+
+/// On Windows, search well-known LLVM install locations if `clangd.exe` is
+/// not on PATH.  Returns the first path that exists, or falls back to
+/// `"clangd.exe"` (relies on PATH).
+#[cfg(target_os = "windows")]
+fn find_clangd_windows() -> String {
+    // Standard installer locations
+    let candidates = [
+        r"C:\Program Files\LLVM\bin\clangd.exe",
+        r"C:\Program Files (x86)\LLVM\bin\clangd.exe",
+    ];
+    // Also check every drive letter A-Z
+    let drives: Vec<String> = ('A'..='Z')
+        .map(|d| format!(r"{}:\Program Files\LLVM\bin\clangd.exe", d))
+        .collect();
+
+    for path in candidates.iter().map(|s| s.to_string()).chain(drives) {
+        if std::path::Path::new(&path).exists() {
+            return path;
+        }
+    }
+    // Fall back to relying on PATH
+    "clangd.exe".into()
+}
+#[cfg(not(target_os = "windows"))]
+fn find_clangd_windows() -> String { "clangd".into() }
+
 #[derive(Debug, Clone)]
 pub struct ClangdConfig {
     pub clangd_path: String,
@@ -166,6 +218,8 @@ fn generate_clangd_args(is_chromium: bool, compile_commands_path: Option<&Path>)
     if !args.iter().any(|a| a.starts_with("--limit-results")) {
         args.push("--limit-results=1000".into());
     }
+    // --malloc-trim is a Linux/glibc-only flag; skip it on Windows
+    #[cfg(not(target_os = "windows"))]
     if !args.iter().any(|a| a.contains("malloc-trim")) {
         args.push("--malloc-trim".into());
     }
@@ -185,6 +239,14 @@ fn generate_clangd_args(is_chromium: bool, compile_commands_path: Option<&Path>)
 
 /// Main entry point — detect project configuration from the environment.
 pub fn detect_configuration() -> ClangdConfig {
+    // Log the env vars that control our behaviour so issues are easy to diagnose.
+    for var in &["CLANGD_PATH", "PROJECT_ROOT", "COMPILE_COMMANDS_DIR",
+                  "CLANGD_ARGS", "CLANGD_LOG_LEVEL", "LOG_LEVEL"] {
+        match std::env::var(var) {
+            Ok(v) => info!("env {}={}", var, v),
+            Err(_) => debug!("env {} not set", var),
+        }
+    }
     let project_root = std::env::var("PROJECT_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::current_dir().expect("cannot get cwd"));
@@ -203,8 +265,16 @@ pub fn detect_configuration() -> ClangdConfig {
     let project_clangd: Option<PathBuf>;
 
     if let Ok(path) = std::env::var("CLANGD_PATH") {
-        clangd_path = path.clone();
+        clangd_path = normalise_clangd_path(&path);
         project_clangd = None;
+        // Validate immediately so the user gets a clear error at startup.
+        if !std::path::Path::new(&clangd_path).exists() {
+            warn!(
+                "CLANGD_PATH is set to '{}' but that file does not exist. \
+                 Check the path (use forward-slashes or double-backslashes in JSON).",
+                clangd_path
+            );
+        }
         info!("Using clangd from CLANGD_PATH: {}", &clangd_path);
     } else {
         project_clangd = find_project_bundled_clangd(&project_root, is_chromium);
@@ -212,10 +282,10 @@ pub fn detect_configuration() -> ClangdConfig {
             clangd_path = p.to_string_lossy().to_string();
             info!("Using bundled clangd: {}", &clangd_path);
         } else if is_chromium {
-            clangd_path = "clangd".into();
+            clangd_path = find_clangd_windows();
             warn!("Chromium project detected but bundled clangd not found, falling back to system clangd");
         } else {
-            clangd_path = "clangd".into();
+            clangd_path = find_clangd_windows();
             info!("Using system clangd from PATH");
         }
     }

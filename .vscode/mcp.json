@@ -5,7 +5,7 @@
       "command": "${workspaceFolder}/target/release/clangd-mcp-server",
       "env": {
         "PROJECT_ROOT": "${workspaceFolder}",
-        "LOG_LEVEL": "info"
+        "LOG_LEVEL": "info",
       }
     }
   }

@@ -119,17 +119,29 @@ impl FileTracker {
 }
 
 /// Convert an absolute filesystem path to a `file://` URI string.
+///
+/// On Windows:
+///   - backslashes are converted to forward-slashes
+///   - drive letters get the required triple-slash: `file:///C:/foo`
+/// On Unix:
+///   - standard double-slash form: `file:///home/…`  (slash is part of path)
 pub fn path_to_uri(path: &str) -> String {
     if path.starts_with("file://") {
         return path.to_string();
     }
-    // Percent-encode spaces and other characters that are illegal in URIs.
-    // For most C++ project paths this is unnecessary, but it's correct.
+
+    // Normalise separators on Windows
+    #[cfg(target_os = "windows")]
+    let path = path.replace('\\', "/");
+    #[cfg(not(target_os = "windows"))]
+    let path = path;
+
+    // Percent-encode characters that are illegal in URI paths.
     let encoded: String = path
         .chars()
         .flat_map(|c| match c {
-            // unreserved characters in URI paths
-            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '_' | '.' | '~' | '/' => {
+            // Unreserved URI path characters + forward-slash
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '_' | '.' | '~' | '/' | ':' => {
                 vec![c]
             }
             c => {
@@ -149,13 +161,22 @@ pub fn path_to_uri(path: &str) -> String {
             }
         })
         .collect();
-    format!("file://{}", encoded)
+
+    // Absolute paths already start with '/'; Windows drive paths like "C:/..."
+    // do not, so we always emit "file:///" and trim any leading slash to avoid
+    // "file:////…".
+    format!("file:///{}", encoded.trim_start_matches('/'))
 }
 
-/// Convert a `file://` URI back to a filesystem path.
+/// Convert a `file://` URI back to a native filesystem path.
+///
+/// Handles both `file:///C:/foo` (Windows) and `file:///home/foo` (Unix).
 pub fn uri_to_path(uri: &str) -> String {
-    if let Some(rest) = uri.strip_prefix("file://") {
-        // Simple percent-decode
+    // Strip the scheme — after stripping "file://" we have either
+    //   "/home/foo"   (Unix absolute path, keep the leading slash)
+    //   "/C:/foo"     (Windows path embedded in URI, drop the leading slash)
+    let path = if let Some(rest) = uri.strip_prefix("file://") {
+        // Percent-decode
         let mut out = String::with_capacity(rest.len());
         let mut chars = rest.chars().peekable();
         while let Some(c) = chars.next() {
@@ -170,7 +191,20 @@ pub fn uri_to_path(uri: &str) -> String {
         }
         out
     } else {
-        uri.to_string()
+        return uri.to_string();
+    };
+
+    // On Windows, LSP URIs look like "/C:/foo/bar" after stripping "file://".
+    // Strip the leading '/' so we get a valid Windows path "C:/foo/bar".
+    #[cfg(target_os = "windows")]
+    {
+        let p = path.trim_start_matches('/');
+        // Convert forward-slashes back to backslashes for Windows APIs
+        p.replace('/', "\\")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        path
     }
 }
 

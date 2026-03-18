@@ -44,10 +44,10 @@ mod helper {
             .or_else(|| loc.get("targetSelectionRange"))
             .or_else(|| loc.get("targetRange"));
 
-        let path = if let Some(rest) = uri.strip_prefix("file://") {
-            rest
+        let path = if uri.starts_with("file://") {
+            crate::file_tracker::uri_to_path(uri)
         } else {
-            uri
+            uri.to_string()
         };
 
         if let Some(range) = range {
