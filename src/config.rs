@@ -219,7 +219,7 @@ fn generate_clangd_args(is_chromium: bool, compile_commands_path: Option<&Path>)
         args.push("--limit-results=1000".into());
     }
     // --malloc-trim is a Linux/glibc-only flag; skip it on Windows
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     if !args.iter().any(|a| a.contains("malloc-trim")) {
         args.push("--malloc-trim".into());
     }
